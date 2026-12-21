@@ -30,6 +30,21 @@ python3 tools/packaging/collect_libs.py --binary b1103/strata --search $SDK/lib 
   --also 'libamd_comgr.so*' --also 'libhiprtc*.so*' --out $STAGE \
   --data $SDK/lib/rocblas/library=rocblas/library --data $SDK/lib/hipblaslt/library=hipblaslt/library --data-arch gfx1103 > $R/collect.log 2>&1
 st "collected rc=$?"
+# #5060, as in build_hip_linux.sh: a ROCm 10.x SDK keeps rocBLAS's device code in <rocm>/.kpack (blas_lib_<arch>.kpack), which the copied
+# libraries look for at ../.kpack, outside the package; without it every prompt GEMM past the hipBLASLt table fails with
+# hipErrorInvalidKernelFile.  The archive goes to kpack/ in the package and the engine names it in ROCM_KPACK_PATH
+# (engine/include/strata/core/kpack_path.hpp).  TheRock's gfx110X-all wheels embed the device code: no .kpack, nothing copied.
+KPDIR=""
+for r in "$(dirname "$(readlink -f "$SDK/lib/librocblas.so.5" 2>/dev/null || echo "$SDK/lib/x")")/.." "$SDK"; do
+  [ -d "$r/.kpack" ] && { KPDIR=$(readlink -f "$r/.kpack"); break; }
+done
+if [ -n "$KPDIR" ]; then
+  if [ -f "$KPDIR/blas_lib_gfx1103.kpack" ]; then
+    mkdir -p $STAGE/kpack && cp "$KPDIR/blas_lib_gfx1103.kpack" $STAGE/kpack/ && st "kpack: blas_lib_gfx1103.kpack copied to kpack/ from $KPDIR"
+  else
+    st "ABORT kpack: $KPDIR has no blas_lib_gfx1103.kpack"; exit 1
+  fi
+fi
 python3 tools/packaging/stage_tuning.py --stage $STAGE --archs gfx1103 --rocm $SDK >> $R/stage_tuning.log 2>&1   # hipblaslt_version in BUILD.json + the matching tuning table
 st "tuning tables rc=$?: $(tail -n 1 $R/stage_tuning.log)"
 mkdir -p $R/components/engine
